@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "初始化命令",
+    "description": "扫描仓库，生成或改进 DeepSeek Harness 每次会话自动加载的 AGENTS.md。"
+  }
+}

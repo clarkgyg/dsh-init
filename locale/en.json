@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Init command",
+    "description": "Scan a repository and write or improve the AGENTS.md that DeepSeek Harness loads each session."
+  }
+}

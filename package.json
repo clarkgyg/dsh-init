@@ -1,0 +1,38 @@
+{
+  "name": "@local/dsh-init",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Adds /init to DeepSeek Harness: generate or improve a repository's AGENTS.md.",
+  "main": "index.js",
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./brief": "./brief.js",
+    "./locale/en.json": "./locale/en.json",
+    "./locale/zh.json": "./locale/zh.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "brief.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "agents-md",
+    "init"
+  ],
+  "license": "MIT"
+}

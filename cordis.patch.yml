@@ -1,0 +1,8 @@
+# Bundle entry for @local/dsh-init.
+#
+# `config` must be a complete replacement (DSH does not deep-merge), so every
+# option is spelled out here. An empty object falls back to the defaults.
+- insert:
+    - id: dsh-init
+      name: '@local/dsh-init'
+      config: {}
