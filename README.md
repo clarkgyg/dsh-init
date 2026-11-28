@@ -53,6 +53,9 @@ This file provides guidance to DeepSeek Harness (dsh) when working with code in 
 | `maxChars` | `8000` | 告诉 agent 的软性字符预算 |
 | `hardMaxChars` | `12000` | 告诉 agent 的硬上限 |
 | `maxSuggestions` | `10` | 评审模式下的建议条数上限 |
+| `briefLanguage` | `zh` | brief 本身的语言：`zh`（默认，会话里更好读）或 `en` |
+
+`briefLanguage` 改的是发给模型的这段指令的措辞，不是生成文件的语言。生成文件用仓库现有文档的语言；`## Commands`、`## Architecture` 这类章节名、路径和命令始终是英文。
 
 ## 安装
 

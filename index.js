@@ -36,6 +36,7 @@ function resolveOptions(config) {
     const value = config[key]
     if (typeof value !== typeof fallback) continue
     if (typeof value === 'string' && value.length === 0) continue
+    if (key === 'briefLanguage' && value !== 'zh' && value !== 'en') continue
     if (typeof value === 'number' && !(Number.isFinite(value) && value > 0)) continue
     options[key] = value
   }
@@ -95,8 +96,19 @@ function describeError(error) {
   return text.length > 0 ? text : 'unknown error'
 }
 
-/** One-line count summary for the command output. */
-function describeScan(summary) {
+/** `3 lines` / `1 line`. */
+function lineCount(count) {
+  return `${count} line${count === 1 ? '' : 's'}`
+}
+
+/** One-line count summary for the command output. */function describeScan(summary, zh) {
+  if (zh) {
+    const parts = [`${summary.buildCount} 个构建/配置文件`, `${summary.ciCount} 个 CI`]
+    parts.push(
+      summary.instructionCount === 0 ? '没有其他指令文件' : `${summary.instructionCount} 个其他指令条目`,
+    )
+    return parts.join(' · ')
+  }
   const parts = [`${summary.buildCount} build/config`, `${summary.ciCount} CI`]
   parts.push(
     summary.instructionCount === 0
@@ -109,31 +121,57 @@ function describeScan(summary) {
 /** Render the short status line the UI shows after the command runs. */
 function renderStatus(brief) {
   const { summary } = brief
+  const zh = summary.language !== 'en'
   const lines = []
   const action = summary.preview
-    ? 'preview'
+    ? zh
+      ? '草稿'
+      : 'preview'
     : summary.mode === 'create'
-      ? 'create'
+      ? zh
+        ? '新建'
+        : 'create'
       : summary.apply
-        ? 'improve --apply'
-        : 'improve'
+        ? zh
+          ? '原地改进'
+          : 'improve --apply'
+        : zh
+          ? '评审'
+          : 'improve'
   lines.push(`/init · ${action} — ${summary.root}`)
 
   if (summary.mode === 'create') {
     lines.push(
       summary.preview
-        ? 'AGENTS.md is missing. Asked the agent to draft it here; nothing will be written to disk.'
-        : `AGENTS.md is missing. Asked the agent to write it (≤${DEFAULT_OPTIONS.maxLines} lines, ≤${Math.round(DEFAULT_OPTIONS.maxChars / 1000)} KB).`,
+        ? zh
+          ? 'AGENTS.md 不存在。已让 agent 在这里起草；不会写入磁盘。'
+          : 'AGENTS.md is missing. Asked the agent to draft it here; nothing will be written to disk.'
+        : zh
+          ? `AGENTS.md 不存在。已让 agent 写入（≤${DEFAULT_OPTIONS.maxLines} 行，≤${Math.round(DEFAULT_OPTIONS.maxChars / 1000)} KB）。`
+          : `AGENTS.md is missing. Asked the agent to write it (≤${DEFAULT_OPTIONS.maxLines} lines, ≤${Math.round(DEFAULT_OPTIONS.maxChars / 1000)} KB).`,
     )
   } else if (summary.preview) {
-    lines.push(`AGENTS.md exists (${summary.existingLines} lines, ${summary.existingSize}). Asked the agent to review it; it will not be modified.`)
+    lines.push(
+      zh
+        ? `AGENTS.md 已存在（${summary.existingLines} 行，${summary.existingSize}）。已让 agent 评审；文件不会被修改。`
+        : `AGENTS.md exists (${lineCount(summary.existingLines)}, ${summary.existingSize}). Asked the agent to review it; it will not be modified.`,
+    )
   } else if (summary.apply) {
-    lines.push(`AGENTS.md exists (${summary.existingLines} lines). Asked the agent to edit it in place with targeted fixes; the opening line is preserved.`)
+    lines.push(
+      zh
+        ? `AGENTS.md 已存在（${summary.existingLines} 行）。已让 agent 原地定点修改，首行会保留。`
+        : `AGENTS.md exists (${lineCount(summary.existingLines)}). Asked the agent to edit it in place with targeted fixes; the opening line is preserved.`,
+    )
   } else {
-    lines.push(`AGENTS.md exists (${summary.existingLines} lines, ${summary.existingSize}). Asked the agent to review it and list improvements; nothing will be overwritten.`)
+    lines.push(
+      zh
+        ? `AGENTS.md 已存在（${summary.existingLines} 行，${summary.existingSize}）。已让 agent 评审并列出改进建议；不会覆盖任何内容。`
+        : `AGENTS.md exists (${lineCount(summary.existingLines)}, ${summary.existingSize}). Asked the agent to review it and list improvements; nothing will be overwritten.`,
+    )
   }
 
-  lines.push(`Scanned: ${describeScan(summary)}.${summary.focus.length > 0 ? ` Focus: ${summary.focus}` : ''}`)
+  const focus = summary.focus.length > 0 ? (zh ? ` 重点：${summary.focus}` : ` Focus: ${summary.focus}`) : ''
+  lines.push(`${zh ? '已扫描：' : 'Scanned: '}${describeScan(summary, zh)}.${focus}`)
   return lines.join('\n')
 }
 
@@ -146,10 +184,13 @@ function renderStatus(brief) {
  */
 async function runInit(invocation, ctx, options) {
   const agent = invocation?.agent
+  const zh = options.briefLanguage !== 'en'
   if (typeof agent?.followup !== 'function') {
     return {
       kind: 'error',
-      text: 'This DeepSeek Harness build cannot start a turn from a command (agent.followup is unavailable). Update the app and run /init again.',
+      text: zh
+        ? '这个 DeepSeek Harness 版本无法从命令启动一轮对话（agent.followup 不可用）。请更新应用后重试 /init。'
+        : 'This DeepSeek Harness build cannot start a turn from a command (agent.followup is unavailable). Update the app and run /init again.',
     }
   }
 
@@ -159,13 +200,19 @@ async function runInit(invocation, ctx, options) {
   try {
     brief = buildBrief({ cwd, rawInput: invocation.rawInput ?? '', options })
   } catch (error) {
-    return { kind: 'error', text: `Could not inspect ${cwd}: ${describeError(error)}` }
+    return {
+      kind: 'error',
+      text: zh ? `无法检查 ${cwd}：${describeError(error)}` : `Could not inspect ${cwd}: ${describeError(error)}`,
+    }
   }
 
   try {
     agent.followup(createBriefMessage(brief.prompt))
   } catch (error) {
-    return { kind: 'error', text: `/init could not start a turn: ${describeError(error)}` }
+    return {
+      kind: 'error',
+      text: zh ? `/init 无法启动对话：${describeError(error)}` : `/init could not start a turn: ${describeError(error)}`,
+    }
   }
 
   return { kind: 'success', text: renderStatus(brief) }

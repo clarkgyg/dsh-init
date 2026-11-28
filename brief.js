@@ -32,6 +32,8 @@ export const DEFAULT_OPTIONS = {
   hardMaxChars: 12000,
   /** Upper bound on improvement suggestions when the file already exists. */
   maxSuggestions: 10,
+  /** Language of the brief itself: 'zh' (default) or 'en'. */
+  briefLanguage: 'zh',
 }
 
 /** Instruction files other agents read, most specific first. */
@@ -273,14 +275,61 @@ function describeTarget(target, existing) {
   return parts.join(', ')
 }
 
-/** Bullet list, or a single "none" line. */
-function bullets(entries, empty) {
-  if (entries.length === 0) return [`- ${empty}`]
-  return entries.map(entry => `- ${entry}`)
+/** Chinese counterpart of {@link describeTarget}. */
+function describeTargetChinese(target, existing) {
+  if (existing.missing) return `${target} — 尚不存在`
+  const parts = [`${target} — 已存在`]
+  if (typeof existing.lines === 'number') parts.push(`${existing.lines} 行`)
+  parts.push(humanSize(existing.size))
+  return parts.join('，')
 }
 
-/** Render the complete model-facing brief. */
+/** One-line list, or an explanatory marker. */
+function inlineList(entries, empty) {
+  return entries.length === 0 ? empty : entries.join('; ')
+}
+
+/** Labels for the on-disk inventory, per brief language. */
+const DISK_LABELS = {
+  en: { instructions: '- Instructions', build: '- Build/test/lint/container config', ci: '- CI', top: '- Top level' },
+  zh: { instructions: '- 指令文件', build: '- 构建 / 测试 / lint / 容器配置', ci: '- CI', top: '- 顶层条目' },
+}
+
+/** The four "what is already on disk" lines, as a flat list. */
+function diskLines(scan, language) {
+  const zh = language !== 'en'
+  const labels = zh ? DISK_LABELS.zh : DISK_LABELS.en
+  const entries = []
+  for (const entry of scan.instructions) {
+    const size =
+      typeof entry.lines === 'number'
+        ? zh
+          ? `${entry.lines} 行，${humanSize(entry.chars)}`
+          : `${entry.lines} lines, ${humanSize(entry.chars)}`
+        : zh
+          ? '不可读'
+          : 'unreadable'
+    entries.push(`${entry.path} (${size})`)
+  }
+  for (const entry of scan.instructionDirs) {
+    entries.push(`${entry.path}/ (${entry.entries.join(', ')})`)
+  }
+  const sep = zh ? '：' : ': '
+  return [
+    `${labels.instructions}${sep}${inlineList(entries, zh ? '无' : 'none')}`,
+    `${labels.build}${sep}${inlineList(scan.build, zh ? '根目录没有' : 'none at the root')}`,
+    `${labels.ci}${sep}${inlineList(scan.ci, zh ? '无' : 'none')}`,
+    `${labels.top}${sep}${inlineList(scan.topLevel, zh ? '空' : 'empty')}`,
+  ]
+}
+
+/** Render the model-facing brief in the configured language. */
 function renderPrompt(state) {
+  return state.opts.briefLanguage === 'en' ? renderPromptEnglish(state) : renderPromptChinese(state)
+}
+
+/** English brief — the compact, token-cheapest variant. */
+function renderPromptEnglish(state) {
   const { root, cwd, target, mode, existing, scan, flags, opts } = state
   const creating = mode === 'create'
   const lines = []
@@ -288,99 +337,70 @@ function renderPrompt(state) {
   lines.push(
     `${creating ? 'Create' : 'Review'} the workspace instruction file for this repository, as DSH's \`/init\` command asks.`,
     '',
-    `\`${target}\` is the file DeepSeek Harness loads automatically at the start of every session opened in this project. Every line you write is repeated to every future session, so it must be accurate, specific, and short.`,
+    `\`${target}\` loads at the start of every session in this project; every line is paid for every session.`,
     '',
     '## Repository',
-    '',
     `- Root: ${root}${state.rootNote}`,
     `- Working directory: ${cwd}`,
-    `- Target file: ${describeTarget(target, existing)}`,
+    `- Target: ${describeTarget(target, existing)}`,
     '',
-    '## What is already on disk',
-    '',
+    '## On disk',
   )
 
-  const instructionLines = []
-  for (const entry of scan.instructions) {
-    const size =
-      typeof entry.lines === 'number' ? `${entry.lines} lines, ${humanSize(entry.chars)}` : 'unreadable'
-    instructionLines.push(`${entry.path} (${size})`)
-  }
-  for (const entry of scan.instructionDirs) {
-    instructionLines.push(`${entry.path}/ (${entry.entries.join(', ')})`)
-  }
-  lines.push('Instruction files present:', ...bullets(instructionLines, 'none — no agent instruction file exists'))
-  lines.push('', 'Build, test, lint, and container config present:', ...bullets(scan.build, 'none at the root'))
-  lines.push('', 'CI configuration present:', ...bullets(scan.ci, 'none'))
-  lines.push('', 'Top level of the repository:', ...bullets(scan.topLevel, 'empty'))
+  lines.push(...diskLines(scan, 'en'))
+
+  const writeScope = creating
+    ? flags.preview
+      ? 'and change no files at all'
+      : `and write nothing except \`${target}\``
+    : flags.apply
+      ? `and change nothing except \`${target}\``
+      : 'and change no files at all'
 
   lines.push(
     '',
-    '## Investigate before you write',
+    '## Investigate first (reading only)',
     '',
-    '1. Read the repository\'s own documentation and configuration: README(s), the build/package manifests, CI workflows, test and lint configuration, and the instruction files listed above. Those files, not memory, are the only acceptable source for commands.',
-    '2. Read the architecture out of the code: entry points, then one representative file per major module. A dozen well-chosen files is enough; do not walk the whole tree.',
-    '3. Nail down the test setup specifically: runner, where tests live, file naming, and how to run a single test or test file.',
-    '4. Verify every claim before writing it. If a command or convention cannot be verified, leave it out rather than guess.',
-    '5. Investigate by reading. Do not install dependencies, build, or run the test suite, and do not modify any file other than the target.',
+    '1. Commands come from the repository itself: manifests, Makefiles, CI steps, test and lint config, README.',
+    '2. Architecture comes from the code: entry points, then one representative file per major module. A dozen files is enough; do not walk the whole tree.',
+    '3. Pin down the test setup: runner, where tests live, and the exact command that runs one test or one file.',
+    '4. Verify or omit. Anything you cannot confirm from those files is left out, not softened.',
+    `5. Do not install dependencies, build, or run the test suite, ${writeScope}.`,
   )
 
   lines.push(
     '',
     '## Shape',
     '',
-    'Line 1 is exactly this sentence and nothing else:',
+    `Line 1 is exactly: ${opts.openingLine}`,
     '',
-    opts.openingLine,
-    '',
-    'Then blank-line-separated `##` sections, keeping only the ones with real content. This skeleton shows the expected depth; replace every placeholder and delete the hints:',
+    'Skeleton — real content only, replace the placeholders and drop hints that do not apply:',
     '',
     '~~~markdown',
-    opts.openingLine,
-    '',
     '## Commands',
-    '',
-    '- Install: `<exact command>`',
-    '- Build: `<exact command>`',
-    '- Lint: `<exact command>`',
-    '- Test: `<exact command for the whole suite>`',
-    '- Single test: `<exact command that selects one test or file>`',
+    '- Install / build / lint / test: `<exact copy-pasteable command, with any required working dir or env>`',
+    '- Single test: `<exact command that selects one test or one file>`',
     '',
     '## Architecture',
-    '',
-    '- `<entry point>` starts `<what it wires up>`.',
-    '- `<module or directory>` — `<responsibility, and what belongs there>`.',
-    '- `<flow>` — `<how a request/data moves through the main modules>`.',
+    '- `<entry point>` starts `<what it wires up>`; `<module>` owns `<responsibility>`; new `<kind of code>` goes in `<place>`.',
+    '- `<flow>` — `<how a request or data moves through the main modules>`.',
     '',
     '## Conventions',
-    '',
-    '- `<rule that is enforced or dominant, with the reason it differs from the default>`',
+    '- `<rule the config enforces or the code overwhelmingly follows, and why it differs from the default>`',
     '',
     '## Pitfalls',
-    '',
-    '- `<trap that costs time, and the workaround>`',
+    '- `<trap that costs time>` → `<workaround>`',
     '~~~',
   )
 
   lines.push(
     '',
-    '## Content rules',
+    '## Rules',
     '',
-    '- Commands: copy-pasteable and complete, including a required working directory or environment variables. Take them from manifests, Makefiles, or CI steps; include the single-test command whenever the runner supports selection.',
-    '- Architecture: only what takes several files to learn — entry points, module responsibilities, control/data flow, and where new code belongs. A module map, not a file listing.',
-    '- Conventions: rules that a linter or formatter config actually enforces, or that dominate the existing code. State deliberate deviations from the default explicitly.',
-    '- Pitfalls: real traps — generated files that must not be hand-edited, required ordering, platform-specific commands, directories that must be built first, slow or flaky steps.',
-    '- Migrate still-valid content from the other instruction files listed above (CLAUDE.md, Cursor, Copilot, Windsurf, Cline), then leave those files untouched.',
-    '- Leave out generic advice ("write tests", "keep commits small"), file trees, dependency lists, badges, and large code blocks. The user-global instructions are already in your context; do not repeat them.',
-    '- Write in the language the repository\'s existing documentation uses; otherwise English.',
-  )
-
-  lines.push(
-    '',
-    '## Budget',
-    '',
-    `- Aim for under ${opts.maxLines} lines and ${opts.maxChars} characters. Hard ceiling: ${opts.hardMaxChars} characters.`,
-    '- A longer file is injected into every session and dilutes adherence, so prefer one tight bullet over a paragraph, and point at a file instead of inlining its details (`Release steps: docs/release.md`).',
+    '- Cut what a reader gets by opening two files: file trees, dependency lists, badges, code blocks, generic advice, and the user-global instructions already in context.',
+    '- Migrate still-valid content from the other instruction files above (CLAUDE.md, Cursor, Copilot, Windsurf, Cline), then leave those files untouched.',
+    `- Under ${opts.maxLines} lines and ${opts.maxChars} characters (hard ceiling ${opts.hardMaxChars}); longer files dilute adherence, so point at a file instead of inlining it.`,
+    '- Write in the language the repository\'s docs use; otherwise English.',
   )
 
   if (creating) {
@@ -388,45 +408,140 @@ function renderPrompt(state) {
       lines.push(
         '',
         '## This run: draft only (`--preview`)',
-        '',
-        'Do not create the file and do not run any write or edit tool. Reply with the complete draft, one short header line `Draft AGENTS.md (<lines> lines, <chars> chars)`, then the draft inside a `~~~markdown` fence.',
+        'Write nothing. Reply with `Draft AGENTS.md (<lines> lines, <chars> chars)`, then the complete draft in a `~~~markdown` fence.',
       )
     } else {
       lines.push(
         '',
         '## This run: create the file',
-        '',
-        `1. Confirm \`${target}\` is still absent immediately before writing. If it now exists, switch to reviewing it and propose improvements instead of writing.`,
-        `2. Write it with the \`write\` tool, opening with the exact sentence above.`,
-        `3. Read it back, then report: absolute path, section names, line count, character count, and anything you could not verify. Keep the report under 10 lines.`,
+        `1. Confirm \`${target}\` is still absent immediately before writing; if it now exists, review it and propose improvements instead.`,
+        '2. Write it with the `write` tool.',
+        '3. Read it back and report: absolute path, sections, line and character counts, anything unverified — under 10 lines.',
       )
     }
   } else if (flags.apply) {
     lines.push(
       '',
-      '## This run: improve the existing file in place (`--apply`)',
-      '',
-      '1. Read the file fully and compare it against the current repository: are the commands still correct, is the architecture still true, are conventions, pitfalls, or migration notes missing or stale?',
-      `2. Apply the corrections you are confident about with targeted \`edit\` calls. Preserve the opening sentence, the existing section order that already works, and anything that is still correct. Never rewrite the file from scratch.`,
-      '3. Re-read the file, then report what changed in at most one line per edit, plus anything you could not verify.',
+      '## This run: improve in place (`--apply`)',
+      'Read the file fully and compare it against the current repository: stale commands, untrue architecture, missing or outdated conventions, pitfalls, migration notes.',
+      `Fix what you are confident about with targeted \`edit\` calls. Keep the opening sentence and everything still correct; never rewrite the file from scratch. Then report one line per change plus anything you could not verify.`,
     )
   } else {
     lines.push(
       '',
       '## This run: propose improvements, do not overwrite',
-      '',
-      'The file already exists, so this command never rewrites it.',
-      '',
-      '1. Read it fully and compare it against the current repository: are the commands still correct, is the architecture still true, are conventions, pitfalls, or migration notes missing or stale?',
-      `2. Reply with a prioritized list of at most ${opts.maxSuggestions} concrete suggestions, one per line, formatted as \`- <change> — <evidence for why> — <exact replacement text>\`. Order by impact. Skip everything that is already correct; no cosmetic rewrites, no restructuring for its own sake.`,
-      '3. End with one line: `Highest impact: <the single change that matters most>`.',
+      'The file exists, so this command never rewrites it. Read it fully and compare it against the current repository: stale commands, untrue architecture, missing or outdated conventions, pitfalls, migration notes.',
+      `Reply with at most ${opts.maxSuggestions} suggestions, one per line: \`- <change> — <evidence> — <exact replacement>\`, ordered by impact. Skip what is already correct; no cosmetic rewrites.`,
+      'End with `Highest impact: <the single change that matters most>`.',
       '',
       'Do not edit, write, or delete any file in this run.',
     )
   }
 
   if (flags.focus.length > 0) {
-    lines.push('', '## Focus from the user', '', `Prioritize this aspect, with the same evidence bar: ${flags.focus}`)
+    lines.push('', '## Focus from the user', flags.focus)
+  }
+
+  return lines.join('\n')
+}
+
+/** Chinese brief — same contract, readable inside the transcript. */
+function renderPromptChinese(state) {
+  const { target, mode, existing, scan, flags, opts } = state
+  const creating = mode === 'create'
+  const lines = []
+  const writeScope = creating
+    ? flags.preview
+      ? '也不要改动任何文件'
+      : `写入范围仅限 \`${target}\``
+    : flags.apply
+      ? `改动范围仅限 \`${target}\``
+      : '也不要改动任何文件'
+
+  lines.push(
+    `${creating ? '新建' : '评审'}本仓库的工作区指令文件（DSH 的 \`/init\` 命令）。`,
+    '',
+    `\`${target}\` 会在本项目每次会话开始时加载，写的每一行都要在之后每一轮为它付费。`,
+    '',
+    '## 仓库',
+    `- 根目录：${state.root}${state.rootNoteZh}`,
+    `- 工作目录：${state.cwd}`,
+    `- 目标文件：${describeTargetChinese(target, existing)}`,
+    '',
+    '## 磁盘上已有',
+    ...diskLines(scan, 'zh'),
+    '',
+    '## 先调研（只读）',
+    '1. 命令只能来自仓库本身：清单文件、Makefile、CI 步骤、测试与 lint 配置、README。',
+    '2. 架构要从代码里读出来：先入口点，再给每个主要模块挑一个代表文件。十来个文件就够，不要遍历整棵树。',
+    '3. 把测试说清楚：用哪个 runner、测试放在哪、怎么只跑一个用例或一个文件。',
+    '4. 核实过的才写；核实不了就省略，不要含糊保留。',
+    `5. 不要安装依赖、构建、跑测试，${writeScope}。`,
+    '',
+    '## 形态',
+    `第 1 行必须原样是：${opts.openingLine}`,
+    '骨架只示范深度和字段：替换占位符、删掉不适用的提示，只留真实内容。',
+    '',
+    '~~~markdown',
+    '## Commands',
+    '- Install / build / lint / test: `<可直接粘贴的精确命令，含必须的工作目录或环境变量>`',
+    '- Single test: `<只跑一个用例或一个文件的精确命令>`',
+    '',
+    '## Architecture',
+    '- `<入口点>` 负责 `<它装配了什么>`；`<模块>` 负责 `<职责>`；新增 `<某类代码>` 放在 `<哪里>`。',
+    '- `<流程>` —— `<一个请求或数据如何穿过主要模块>`。',
+    '',
+    '## Conventions',
+    '- `<配置强制、或代码里占压倒性做法的规则，以及它为何不同于默认>`',
+    '',
+    '## Pitfalls',
+    '- `<费时间的坑>` → `<绕法>`',
+    '~~~',
+    '',
+    '## 规则',
+    '- 只留“打开两个文件也学不到”的东西：文件树、依赖清单、徽章、大段代码、通用建议，以及已在你上下文里的用户级指令，都不要写。',
+    '- 把其他指令文件（CLAUDE.md、Cursor、Copilot、Windsurf、Cline）里仍有效的内容迁移进来，但不要改动那些文件。',
+    `- 控制在 ${opts.maxLines} 行、${opts.maxChars} 字符以内（硬上限 ${opts.hardMaxChars}）：越长遵守度越低，能用一句“见 docs/release.md”就别抄细节。`,
+    '- 用仓库现有文档的语言写；没有就用英文。',
+  )
+
+  if (creating) {
+    if (flags.preview) {
+      lines.push(
+        '',
+        '## 本次运行：只出草稿（`--preview`）',
+        '不要写任何文件。先回一行 `Draft AGENTS.md（<行数> 行，<字符数> 字符）`，然后用 `~~~markdown` 围栏给出完整草稿。',
+      )
+    } else {
+      lines.push(
+        '',
+        '## 本次运行：新建文件',
+        `1. 写之前再确认一次 \`${target}\` 仍不存在；如果已经出现，改为评审它并给改进建议。`,
+        '2. 用 `write` 工具写入。',
+        '3. 回读后报告：绝对路径、章节、行数与字符数、没核实的内容，不超过 10 行。',
+      )
+    }
+  } else if (flags.apply) {
+    lines.push(
+      '',
+      '## 本次运行：原地改进（`--apply`）',
+      '先完整读一遍，再对照当前仓库：命令是否过期、架构是否还成立、约定 / 坑 / 迁移说明是否缺失或过时。',
+      `有把握的改动用定点 \`edit\` 写进去；保留首行、保留仍然正确的内容，绝不整篇重写。然后每条改动报告一行，外加没核实的内容。`,
+    )
+  } else {
+    lines.push(
+      '',
+      '## 本次运行：只给改进建议，不覆盖',
+      '文件已存在，本次运行不会重写它。先完整读一遍，再对照当前仓库：命令是否过期、架构是否还成立、约定 / 坑 / 迁移说明是否缺失或过时。',
+      `最多给 ${opts.maxSuggestions} 条建议，一行一条：\`- <改动> — <依据> — <可直接替换的原文>\`，按影响从大到小。已经正确的地方不要提，也不要为改而改。`,
+      '最后一行写 `Highest impact: <最该改的那一条>`。',
+      '',
+      '本次运行不要编辑、写入或删除任何文件。',
+    )
+  }
+
+  if (flags.focus.length > 0) {
+    lines.push('', '## 用户关注的重点', flags.focus)
   }
 
   return lines.join('\n')
@@ -465,12 +580,13 @@ export function buildBrief({ cwd, rawInput = '', options = {} } = {}) {
       ? ' (repository root)'
       : ` (repository root, ${found.levelsUp} level${found.levelsUp === 1 ? '' : 's'} above the working directory)`
     : ' (no .git found; using the working directory)'
+  const rootNoteZh = found.viaMarker
+    ? found.levelsUp === 0
+      ? '（仓库根目录）'
+      : `（仓库根目录，在工作目录之上 ${found.levelsUp} 层）`
+    : '（没有 .git，按工作目录）'
 
-  const state = { root, cwd: start, target, mode, existing, scan, flags, opts, rootNote }
-  if (flags.preview && mode === 'improve') {
-    // Reviewing is already read-only; keep the flag visible so the agent never writes.
-    state.flags = { ...flags, preview: true }
-  }
+  const state = { root, cwd: start, target, mode, existing, scan, flags, opts, rootNote, rootNoteZh }
   const prompt = renderPrompt(state)
 
   return {
@@ -494,6 +610,7 @@ export function buildBrief({ cwd, rawInput = '', options = {} } = {}) {
       buildCount: scan.build.length,
       ciCount: scan.ci.length,
       promptChars: prompt.length,
+      language: opts.briefLanguage,
     },
   }
 }
