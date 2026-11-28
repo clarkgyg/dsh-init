@@ -6,6 +6,9 @@
   "description": "Adds /init to DeepSeek Harness: generate or improve a repository's AGENTS.md.",
   "main": "index.js",
   "icon": "icon.svg",
+  "scripts": {
+    "test": "node test/smoke.mjs"
+  },
   "exports": {
     ".": "./index.js",
     "./brief": "./brief.js",
@@ -20,7 +23,8 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "test"
   ],
   "dsh": {
     "bundle": {
