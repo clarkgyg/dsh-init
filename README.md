@@ -88,11 +88,19 @@ DSH 对 `config` 是**整体替换**、不深合并——只写一个键，其�
 
 host-only bundle：`index.js` 注册命令，`brief.js` 负责扫描，`cordis.patch.yml` 插入插件。没有依赖树，也不需要构建步骤。
 
+装已发布的仓库（拷贝式安装，profile 里是实体文件，本地源码删了也不影响）：
+
+```
+plugin_manager action=install_bundle target=github:clarkgyg/dsh-init
+```
+
+或者在本机改代码时直接装目录：
+
 ```
 plugin_manager action=install_bundle target=<本目录的绝对路径>
 ```
 
-装进来是 `link:` 形式（指向本目录），所以改代码不用重装。但宿主按 URL 缓存 ESM 模块，`set_plugin` 的 disable/enable 只重建 fiber、不重新求值模块——**改完代码要重启应用才真正换新**。装过一次之后再装会返回 `already-installed`，属正常。
+装目录是 `link:` 形式（指向本目录），所以改代码不用重装；相应地，目录被移动或删除，已安装的插件就会失效。两种情况都一样：宿主按 URL 缓存 ESM 模块，`set_plugin` 的 disable/enable 只重建 fiber、不重新求值模块——**改完代码要重启应用才真正换新**。装过一次之后再装会返回 `already-installed`，属正常。
 
 ## 开发
 

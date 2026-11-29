@@ -24,6 +24,7 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "LICENSE",
     "test"
   ],
   "dsh": {
@@ -38,5 +39,14 @@
     "agents-md",
     "init"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/clarkgyg/dsh-init.git"
+  },
+  "homepage": "https://github.com/clarkgyg/dsh-init#readme",
+  "bugs": {
+    "url": "https://github.com/clarkgyg/dsh-init/issues"
+  },
+  "author": "clarkgyg",
   "license": "MIT"
 }
