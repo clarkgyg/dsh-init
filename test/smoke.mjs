@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const { apply, testing } = await import('../index.js')
-const { buildBrief } = await import('../brief.js')
+const { buildBrief, parseFlags } = await import('../brief.js')
 
 /** Register the plugin against a fake context and return its definition. */
 function registerWith(config) {
@@ -174,6 +174,33 @@ try {
     assert.equal(options.hardMaxChars, 12000)
     assert.equal(options.briefLanguage, 'zh')
     assert.equal(testing.resolveOptions({ briefLanguage: 'en' }).briefLanguage, 'en')
+  }
+
+  // 11. `--preview` wins over `--apply`: the brief and the status line must agree
+  {
+    assert.equal(parseFlags('--preview --apply').apply, false, 'contradictory flags collapse to preview')
+    assert.equal(parseFlags('--apply').apply, true)
+    assert.equal(parseFlags('--dry-run apply').apply, false)
+
+    const brief = buildBrief({ cwd: workspace, rawInput: '--preview --apply', options: {} })
+    assert.equal(brief.preview, true)
+    assert.equal(brief.apply, false)
+    assert.match(brief.prompt, /## 本次运行：只给改进建议，不覆盖/)
+    assert.doesNotMatch(brief.prompt, /原地改进/)
+    assert.match(brief.prompt, /也不要改动任何文件/)
+    assert.doesNotMatch(brief.prompt, /改动范围仅限/)
+    const status = testing.renderStatus(brief)
+    assert.match(status, /^\/init · 草稿 — /)
+    assert.match(status, /文件不会被修改/)
+
+    rmSync(join(root, 'AGENTS.md'))
+    const created = buildBrief({ cwd: workspace, rawInput: '--preview --apply', options: {} })
+    assert.equal(created.mode, 'create')
+    assert.equal(created.apply, false)
+    assert.match(created.prompt, /## 本次运行：只出草稿/)
+    assert.doesNotMatch(created.prompt, /写入范围仅限/)
+    assert.match(created.prompt, /也不要改动任何文件/)
+    writeFileSync(join(root, 'AGENTS.md'), '# Fixture\n\nRun `npm test`.\n')
   }
 
   console.log('ok — registration, all modes, message shape, both languages, fallbacks, and options pass')

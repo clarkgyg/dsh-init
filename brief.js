@@ -137,8 +137,11 @@ const IGNORED_ENTRIES = new Set(['node_modules', '.git'])
  * Parse the text typed after `/init`.
  *
  * `--preview` (or `preview`) forbids every write. `--apply` (or `apply`) lets an
- * existing file be edited in place instead of only reviewed. Any remaining text
- * becomes a focus hint for the investigation.
+ * existing file be edited in place instead of only reviewed. The two cannot
+ * both hold — a run that may edit the file and a run that may touch nothing are
+ * different runs — so `--preview` wins and `--apply` is dropped, which keeps the
+ * brief, the write scope and the status line describing one consistent run.
+ * Any remaining text becomes a focus hint for the investigation.
  *
  * @param {string} rawInput - verbatim text after the command name.
  * @returns {{preview: boolean, apply: boolean, focus: string}}
@@ -159,7 +162,7 @@ export function parseFlags(rawInput) {
       focus.push(token)
     }
   }
-  return { preview, apply, focus: focus.join(' ').slice(0, 600) }
+  return { preview, apply: preview ? false : apply, focus: focus.join(' ').slice(0, 600) }
 }
 
 /**
@@ -349,13 +352,13 @@ function renderPromptEnglish(state) {
 
   lines.push(...diskLines(scan, 'en'))
 
-  const writeScope = creating
-    ? flags.preview
-      ? 'and change no files at all'
-      : `and write nothing except \`${target}\``
-    : flags.apply
-      ? `and change nothing except \`${target}\``
-      : 'and change no files at all'
+  const writeScope = flags.preview
+    ? 'and change no files at all'
+    : creating
+      ? `and write nothing except \`${target}\``
+      : flags.apply
+        ? `and change nothing except \`${target}\``
+        : 'and change no files at all'
 
   lines.push(
     '',
@@ -450,13 +453,13 @@ function renderPromptChinese(state) {
   const { target, mode, existing, scan, flags, opts } = state
   const creating = mode === 'create'
   const lines = []
-  const writeScope = creating
-    ? flags.preview
-      ? '也不要改动任何文件'
-      : `写入范围仅限 \`${target}\``
-    : flags.apply
-      ? `改动范围仅限 \`${target}\``
-      : '也不要改动任何文件'
+  const writeScope = flags.preview
+    ? '也不要改动任何文件'
+    : creating
+      ? `写入范围仅限 \`${target}\``
+      : flags.apply
+        ? `改动范围仅限 \`${target}\``
+        : '也不要改动任何文件'
 
   lines.push(
     `${creating ? '新建' : '评审'}本仓库的工作区指令文件（DSH 的 \`/init\` 命令）。`,
