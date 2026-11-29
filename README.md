@@ -68,7 +68,7 @@ This file provides guidance to DeepSeek Harness (dsh) when working with code in 
 ```yaml
 - insert:
     - id: dsh-init
-      name: '@local/dsh-init'
+      name: '@clarkgyg/dsh-init'
       config:
         briefLanguage: en
         maxSuggestions: 8
@@ -97,6 +97,8 @@ host-only bundle：`index.js` 注册命令，`brief.js` 负责扫描，`cordis.p
 ```
 plugin_manager action=install_bundle target=github:clarkgyg/dsh-init
 ```
+
+装好后在插件列表里显示为 `@clarkgyg/dsh-init`，命令是 `/init`。
 
 或者在本机改代码时直接装目录：
 
