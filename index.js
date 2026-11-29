@@ -228,7 +228,7 @@ export function apply(ctx, config = {}) {
   const options = resolveOptions(config)
   ctx.inject(['commands'], (commandCtx) => {
     commandCtx.commands.register({
-      definitionId: '@local/dsh-init',
+      definitionId: '@clarkgyg/dsh-init',
       name: 'init',
       description: 'Scan this repository and write or improve its AGENTS.md',
       input: { hint: '[--preview|--apply] [focus]' },

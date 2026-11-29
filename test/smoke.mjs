@@ -32,7 +32,7 @@ const registered = registerWith({})
 const registeredEn = registerWith({ briefLanguage: 'en' })
 
 assert.equal(registered.name, 'init', 'command name')
-assert.equal(registered.definitionId, '@local/dsh-init')
+assert.equal(registered.definitionId, '@clarkgyg/dsh-init')
 assert.equal(typeof registered.handler, 'function')
 assert.equal(registered.input.hint, '[--preview|--apply] [focus]')
 
